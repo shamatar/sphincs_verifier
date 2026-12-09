@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NO_STD_TARGET: riscv32imac-unknown-none-elf
+  # Keep equal to `rust-version` of Cargo.toml.
+  MINIMAL_RUST_VERSION: "1.88"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pinned commits live in the script, so its hash identifies the fixtures.
+      - name: Restore test vectors
+        id: vectors
+        uses: actions/cache@v4
+        with:
+          path: tests/vectors/downloaded
+          key: test-vectors-${{ hashFiles('scripts/download_test_vectors.py') }}
+
+      - name: Download test vectors
+        if: steps.vectors.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/download_test_vectors.py
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --component rustfmt --component clippy \
+            --target "$NO_STD_TARGET"
+          rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Verification tests
+        run: cargo test --locked
+
+      - name: Build without the sha3 backend
+        run: cargo build --locked --no-default-features
+
+      - name: Build for no_std
+        run: |
+          cargo build --locked --target "$NO_STD_TARGET"
+          cargo build --locked --target "$NO_STD_TARGET" --no-default-features
+
+  minimal-rust-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$MINIMAL_RUST_VERSION" --profile minimal \
+            --target "$NO_STD_TARGET"
+
+      - name: Build
+        run: |
+          cargo "+$MINIMAL_RUST_VERSION" build --locked
+          cargo "+$MINIMAL_RUST_VERSION" build --locked --target "$NO_STD_TARGET" --no-default-features

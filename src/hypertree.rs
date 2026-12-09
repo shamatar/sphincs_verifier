@@ -1,0 +1,111 @@
+use core::marker::PhantomData;
+
+use crate::address::Address;
+use crate::error::VerificationError;
+use crate::keccak::{KeccakReusableHasher, KeccakTranscript};
+use crate::merkle;
+use crate::sig_reader::SignatureReader;
+use crate::tweakable_hash::TweakableHash;
+use crate::wots::{self, WotsPlusC};
+
+/// A leaf of one of the trees of a layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreePosition {
+    pub tree: u64,
+    pub leaf: u32,
+}
+
+pub trait Hypertree: 'static + Send + Sync + Copy + core::fmt::Debug {
+    type Hash: TweakableHash;
+    type Wots: WotsPlusC<Hash = Self::Hash>;
+
+    /// Bottom layer first.
+    const LAYER_HEIGHTS: &'static [u32];
+
+    /// Position, within `layer`, on the path from the given bottom leaf to the root.
+    fn position(leaf_index: u64, layer: usize) -> TreePosition {
+        let mut tree = leaf_index;
+        let mut leaf = 0;
+        for &height in &Self::LAYER_HEIGHTS[..=layer] {
+            leaf = (tree & ((1 << height) - 1)) as u32;
+            tree >>= height;
+        }
+        TreePosition { tree, leaf }
+    }
+}
+
+pub const fn total_height<T: Hypertree>() -> u32 {
+    let mut total = 0;
+    let mut layer = 0;
+    while layer < T::LAYER_HEIGHTS.len() {
+        total += T::LAYER_HEIGHTS[layer];
+        layer += 1;
+    }
+    total
+}
+
+pub const fn signature_bytes<T: Hypertree>() -> usize {
+    T::LAYER_HEIGHTS.len() * wots::signature_bytes::<T::Wots>()
+        + total_height::<T>() as usize * <T::Hash as TweakableHash>::NODE_BYTES
+}
+
+struct Parameters<T>(PhantomData<T>);
+
+impl<T: Hypertree> Parameters<T> {
+    const ARE_VALID: () = {
+        assert!(!T::LAYER_HEIGHTS.is_empty());
+        assert!(T::LAYER_HEIGHTS.len() <= u32::MAX as usize);
+        let mut layer = 0;
+        while layer < T::LAYER_HEIGHTS.len() {
+            assert!(T::LAYER_HEIGHTS[layer] > 0);
+            assert!(T::LAYER_HEIGHTS[layer] <= u32::BITS);
+            layer += 1;
+        }
+        assert!(total_height::<T>() <= u64::BITS);
+    };
+}
+
+/// Reads `WOTS+C signature || authentication path` per layer and recomputes the root
+/// above the given bottom leaf, whose WOTS+C key signs `message`.
+pub fn recover_root<T, R, H, K>(
+    public_seed: &<T::Hash as TweakableHash>::PublicSeed,
+    leaf_index: u64,
+    message: <T::Hash as TweakableHash>::Node,
+    reader: &mut R,
+    hasher: &mut H,
+    transcript: &mut K,
+) -> Result<<T::Hash as TweakableHash>::Node, VerificationError>
+where
+    T: Hypertree,
+    R: SignatureReader,
+    H: KeccakReusableHasher,
+    K: KeccakTranscript,
+{
+    let () = Parameters::<T>::ARE_VALID;
+    assert!(leaf_index.checked_shr(total_height::<T>()).unwrap_or(0) == 0);
+
+    let mut node = message;
+    for (layer, &height) in T::LAYER_HEIGHTS.iter().enumerate() {
+        let position = T::position(leaf_index, layer);
+        let tree = Address::new().layer(layer as u32).tree(position.tree);
+
+        let leaf = wots::recover_public_key::<T::Wots, _, _, _>(
+            public_seed,
+            tree.wots_key_pair(position.leaf),
+            &node,
+            reader,
+            hasher,
+            transcript,
+        )?;
+        node = merkle::recover_root::<T::Hash, _, _, _>(
+            public_seed,
+            |height, index| tree.hypertree_node(height, index),
+            height,
+            position.leaf,
+            leaf,
+            reader,
+            hasher,
+        )?;
+    }
+    Ok(node)
+}
