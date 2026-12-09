@@ -18,10 +18,10 @@ pub const fn signature_bytes<F: Fors>() -> usize {
     F::TREES as usize * (F::HEIGHT as usize + 1) * <F::Hash as TweakableHash>::NODE_BYTES
 }
 
-struct Parameters<F>(PhantomData<F>);
+pub(crate) struct Parameters<F>(PhantomData<F>);
 
 impl<F: Fors> Parameters<F> {
-    const ARE_VALID: () = {
+    pub(crate) const ARE_VALID: () = {
         assert!(F::TREES > 0);
         assert!(F::HEIGHT > 0);
         // Node indexes count across all the trees.
@@ -32,9 +32,9 @@ impl<F: Fors> Parameters<F> {
 
 /// Reads `secret value || authentication path` per tree and recomputes the public key.
 /// `leaf_index(tree)` is the leaf opened in the given tree.
-pub fn recover_public_key<F, R, H, T>(
+pub(crate) fn recover_public_key<F, R, H, T>(
     public_seed: &<F::Hash as TweakableHash>::PublicSeed,
-    key_pair: Address<ForsKeyPair>,
+    key_pair: Address<ForsKeyPair, <F::Hash as TweakableHash>::AddressLayout>,
     leaf_index: impl Fn(u32) -> u32,
     reader: &mut R,
     hasher: &mut H,
@@ -47,14 +47,46 @@ where
     T: KeccakTranscript,
 {
     let () = Parameters::<F>::ARE_VALID;
+    // Holds for the digests of this crate, where the index is a field of `HEIGHT` bits.
+    // Checked before the sequence opens, a panic must not find it open.
+    debug_assert!((0..F::TREES).all(|tree| leaf_index(tree) >> F::HEIGHT == 0));
 
     let mut roots =
         NodeSequenceHash::<F::Hash, T>::begin(public_seed, &key_pair.roots(), F::TREES, transcript);
+    let absorbed = absorb_roots::<F, _, _, _>(
+        public_seed,
+        key_pair,
+        leaf_index,
+        reader,
+        hasher,
+        &mut roots,
+    );
+    match absorbed {
+        Ok(()) => Ok(roots.finish()),
+        Err(error) => {
+            roots.abandon();
+            Err(error)
+        }
+    }
+}
+
+fn absorb_roots<F, R, H, T>(
+    public_seed: &<F::Hash as TweakableHash>::PublicSeed,
+    key_pair: Address<ForsKeyPair, <F::Hash as TweakableHash>::AddressLayout>,
+    leaf_index: impl Fn(u32) -> u32,
+    reader: &mut R,
+    hasher: &mut H,
+    roots: &mut NodeSequenceHash<'_, F::Hash, T>,
+) -> Result<(), VerificationError>
+where
+    F: Fors,
+    R: SignatureReader,
+    H: KeccakReusableHasher,
+    T: KeccakTranscript,
+{
     let mut secret = <F::Hash as TweakableHash>::Node::default();
     for tree in 0..F::TREES {
-        let leaf_index = leaf_index(tree);
-        assert!(leaf_index >> F::HEIGHT == 0);
-        let leaf_index = (tree << F::HEIGHT) | leaf_index;
+        let leaf_index = (tree << F::HEIGHT) | leaf_index(tree);
 
         F::Hash::read_node_into(reader, &mut secret).ok_or(VerificationError::SignatureTooShort)?;
         let leaf = F::Hash::th_single(public_seed, &key_pair.leaf(leaf_index), &secret, hasher);
@@ -69,5 +101,34 @@ where
         )?;
         roots.absorb(&root);
     }
-    Ok(roots.finish())
+    Ok(())
+}
+
+#[cfg(all(test, feature = "sha3", debug_assertions))]
+mod tests {
+    use super::*;
+    use crate::keccak::KeccakImplementation;
+    use crate::keccak::sha3_backend::Sha3Keccak;
+    use crate::params::LeanSphincsEthLib;
+    use crate::sig_reader::BasicSignatureReader;
+
+    // A second panic while unwinding would abort instead.
+    #[test]
+    #[should_panic(expected = "leaf_index(tree) >> F::HEIGHT == 0")]
+    fn leaf_index_out_of_range_panics_once() {
+        let _ = recover_public_key::<LeanSphincsEthLib, _, _, _>(
+            &[0u8; 16].into(),
+            Address::new().layer(0).tree(0).fors_key_pair(0),
+            |tree| {
+                if tree == 3 {
+                    1 << LeanSphincsEthLib::HEIGHT
+                } else {
+                    0
+                }
+            },
+            &mut BasicSignatureReader::new(&[]),
+            &mut Sha3Keccak::new_hasher(),
+            &mut Sha3Keccak::new_transcript(),
+        );
+    }
 }

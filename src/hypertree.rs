@@ -1,6 +1,6 @@
 use core::marker::PhantomData;
 
-use crate::address::Address;
+use crate::address::{Address, AddressLayout};
 use crate::error::VerificationError;
 use crate::keccak::{KeccakReusableHasher, KeccakTranscript};
 use crate::merkle;
@@ -49,12 +49,16 @@ pub const fn signature_bytes<T: Hypertree>() -> usize {
         + total_height::<T>() as usize * <T::Hash as TweakableHash>::NODE_BYTES
 }
 
-struct Parameters<T>(PhantomData<T>);
+pub(crate) struct Parameters<T>(PhantomData<T>);
 
 impl<T: Hypertree> Parameters<T> {
-    const ARE_VALID: () = {
+    pub(crate) const ARE_VALID: () = {
         assert!(!T::LAYER_HEIGHTS.is_empty());
         assert!(T::LAYER_HEIGHTS.len() <= u32::MAX as usize);
+        // Every layer number has to fit the layer field of the address.
+        let layer_field = <<T::Hash as TweakableHash>::AddressLayout as AddressLayout>::LAYER;
+        let layer_bytes = layer_field.end - layer_field.start;
+        assert!(layer_bytes >= 4 || T::LAYER_HEIGHTS.len() <= 1 << (8 * layer_bytes));
         let mut layer = 0;
         while layer < T::LAYER_HEIGHTS.len() {
             assert!(T::LAYER_HEIGHTS[layer] > 0);
@@ -67,7 +71,7 @@ impl<T: Hypertree> Parameters<T> {
 
 /// Reads `WOTS+C signature || authentication path` per layer and recomputes the root
 /// above the given bottom leaf, whose WOTS+C key signs `message`.
-pub fn recover_root<T, R, H, K>(
+pub(crate) fn recover_root<T, R, H, K>(
     public_seed: &<T::Hash as TweakableHash>::PublicSeed,
     leaf_index: u64,
     message: <T::Hash as TweakableHash>::Node,
@@ -82,7 +86,9 @@ where
     K: KeccakTranscript,
 {
     let () = Parameters::<T>::ARE_VALID;
-    assert!(leaf_index.checked_shr(total_height::<T>()).unwrap_or(0) == 0);
+    // Holds for the digests of this crate, where the index is a field of as many bits
+    // as the hypertree is high.
+    debug_assert!(leaf_index.checked_shr(total_height::<T>()).unwrap_or(0) == 0);
 
     let mut node = message;
     for (layer, &height) in T::LAYER_HEIGHTS.iter().enumerate() {

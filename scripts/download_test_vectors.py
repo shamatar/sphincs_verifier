@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads the JSON test fixtures from their source repositories at pinned commits.
+"""Downloads the test fixtures from their source repositories at pinned commits.
 
 Files land in tests/vectors/downloaded/<owner>/<repository>/<directory in the repository>/,
 which is ignored by git. Only the standard library is used.
@@ -28,7 +28,21 @@ class Source(NamedTuple):
     files: Optional[Tuple[str, ...]]
 
 
+LEAN_SPHINCS_COMMIT = "b57b139f5e52a7ee0cdefe1283176fd9b898ced9"
+
 SOURCES = (
+    Source(
+        repository="ethereum/lean-sphincs",
+        commit=LEAN_SPHINCS_COMMIT,
+        directory="evm/test",
+        files=("LeanSphincs.t.sol",),
+    ),
+    Source(
+        repository="ethereum/lean-sphincs",
+        commit=LEAN_SPHINCS_COMMIT,
+        directory="formal/Tests",
+        files=("Spec.lean",),
+    ),
     Source(
         repository="Soubhik-10/lean-crypto",
         commit="8096f7bcb49904816219e4b6beefb88fd636f604",
@@ -88,7 +102,9 @@ def list_fixtures(source: Source) -> list[dict]:
     fixtures = []
     for entry in listing:
         name = entry["name"]
-        if entry["type"] != "file" or not name.endswith(".json"):
+        if entry["type"] != "file":
+            continue
+        if source.files is None and not name.endswith(".json"):
             continue
         if source.files is not None and name not in source.files:
             continue
@@ -117,7 +133,8 @@ def download(source: Source, output_root: pathlib.Path) -> int:
         )
         if git_blob_sha1(content) != fixture["sha"]:
             raise RuntimeError(f"{path}: content does not match the listed blob")
-        json.loads(content)
+        if name.endswith(".json"):
+            json.loads(content)
 
         target = target_directory / name
         temporary = target.with_name(target.name + ".part")

@@ -1,3 +1,4 @@
+use crate::address::AddressLayout;
 use crate::tweakable_hash::{KeccakTweakableHash, TweakableHash};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6,7 +7,7 @@ pub struct PublicKey<TH: TweakableHash> {
     pub root: TH::Node,
 }
 
-impl<const N: usize> PublicKey<KeccakTweakableHash<N>> {
+impl<const N: usize, L: AddressLayout> PublicKey<KeccakTweakableHash<N, L>> {
     /// Parses `seed || root`.
     pub fn from_slice(bytes: &[u8]) -> Option<Self> {
         let (seed, bytes) = bytes.split_first_chunk::<N>()?;
@@ -30,13 +31,12 @@ pub type PackedPublicKeyHash = KeccakTweakableHash<PACKED_NODE_BYTES>;
 
 impl From<&PackedPublicKey> for PublicKey<PackedPublicKeyHash> {
     fn from(bytes: &PackedPublicKey) -> Self {
-        let mut seed = [0u8; PACKED_NODE_BYTES];
-        let mut root = [0u8; PACKED_NODE_BYTES];
-        seed.copy_from_slice(&bytes[..PACKED_NODE_BYTES]);
-        root.copy_from_slice(&bytes[PACKED_NODE_BYTES..]);
+        let ([seed, root], []) = bytes.as_chunks::<PACKED_NODE_BYTES>() else {
+            unreachable!("two nodes")
+        };
         Self {
-            seed: seed.into(),
-            root: root.into(),
+            seed: (*seed).into(),
+            root: (*root).into(),
         }
     }
 }

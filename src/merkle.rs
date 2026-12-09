@@ -6,9 +6,9 @@ use crate::tweakable_hash::TweakableHash;
 
 /// Recomputes the root from a leaf and its authentication path, read bottom up.
 /// `node_address(height, index)` addresses the node `index` of the given height.
-pub fn recover_root<TH, A, R, H>(
+pub(crate) fn recover_root<TH, A, R, H>(
     public_seed: &TH::PublicSeed,
-    node_address: impl Fn(u32, u32) -> Address<A>,
+    node_address: impl Fn(u32, u32) -> Address<A, TH::AddressLayout>,
     height: u32,
     leaf_index: u32,
     leaf: TH::Node,

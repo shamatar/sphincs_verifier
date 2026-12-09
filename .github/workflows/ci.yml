@@ -64,6 +64,39 @@ jobs:
           cargo build --locked --target "$NO_STD_TARGET"
           cargo build --locked --target "$NO_STD_TARGET" --no-default-features
 
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore test vectors
+        id: vectors
+        uses: actions/cache@v4
+        with:
+          path: tests/vectors/downloaded
+          key: test-vectors-${{ hashFiles('scripts/download_test_vectors.py') }}
+
+      - name: Download test vectors
+        if: steps.vectors.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/download_test_vectors.py
+
+      - name: Install Rust with Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri
+          cargo +nightly miri setup
+
+      # One accepted and one rejected signature per parameter set.
+      - name: Miri
+        env:
+          # The vectors are read from disk.
+          MIRIFLAGS: -Zmiri-disable-isolation
+          # Miri does not interpret the instructions of the other Keccak backends.
+          RUSTFLAGS: --cfg keccak_backend="soft"
+        run: cargo +nightly miri test --locked --test miri
+
   minimal-rust-version:
     runs-on: ubuntu-latest
     timeout-minutes: 15

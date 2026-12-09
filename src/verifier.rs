@@ -1,18 +1,25 @@
-use crate::address::Address;
+use crate::address::{Address, AddressLayout};
 use crate::error::VerificationError;
 use crate::fors::{self, Fors};
 use crate::hypertree::{self, Hypertree};
 use crate::keccak::{KeccakImplementation, KeccakReusableHasher, KeccakTranscript};
-use crate::message_digest::{Message, MessageDigest};
+use crate::message_digest::MessageDigest;
 use crate::public_key::{PackedPublicKey, PackedPublicKeyHash, PublicKey};
 use crate::sig_reader::{BasicSignatureReader, SignatureReader};
 use crate::tweakable_hash::TweakableHash;
 
 pub trait SphincsParameters: 'static + Send + Sync + Copy + core::fmt::Debug {
-    type Hash: TweakableHash;
+    type AddressLayout: AddressLayout;
+    type Hash: TweakableHash<AddressLayout = Self::AddressLayout>;
     type Fors: Fors<Hash = Self::Hash>;
     type Hypertree: Hypertree<Hash = Self::Hash>;
-    type MessageDigest: MessageDigest<Hash = Self::Hash, Fors = Self::Fors, Hypertree = Self::Hypertree>;
+    type Message;
+    type MessageDigest: MessageDigest<
+            Hash = Self::Hash,
+            Fors = Self::Fors,
+            Hypertree = Self::Hypertree,
+            Message = Self::Message,
+        >;
 }
 
 /// `randomizer || FORS signature || hypertree signature`
@@ -24,7 +31,7 @@ pub const fn signature_bytes<P: SphincsParameters>() -> usize {
 
 pub fn verify<P, R, H, T>(
     public_key: &PublicKey<P::Hash>,
-    message: &Message,
+    message: &P::Message,
     signature: &mut R,
     hasher: &mut H,
     transcript: &mut T,
@@ -75,7 +82,7 @@ where
 /// [`verify`] over a freshly created hasher and transcript.
 pub fn verify_with_keccak<P, K, R>(
     public_key: &PublicKey<P::Hash>,
-    message: &Message,
+    message: &P::Message,
     signature: &mut R,
 ) -> Result<(), VerificationError>
 where
@@ -90,7 +97,7 @@ where
 
 pub fn verify_slice<P, H, T>(
     public_key: &PublicKey<P::Hash>,
-    message: &Message,
+    message: &P::Message,
     signature: &[u8],
     hasher: &mut H,
     transcript: &mut T,
@@ -117,7 +124,7 @@ where
 /// [`verify_slice`] over a freshly created hasher and transcript.
 pub fn verify_slice_with_keccak<P, K>(
     public_key: &PublicKey<P::Hash>,
-    message: &Message,
+    message: &P::Message,
     signature: &[u8],
 ) -> Result<(), VerificationError>
 where
@@ -132,7 +139,7 @@ where
 /// [`verify_with_keccak`] under a public key given as `seed || root`.
 pub fn verify_with_packed_key<P, K, R>(
     public_key: &PackedPublicKey,
-    message: &Message,
+    message: &P::Message,
     signature: &mut R,
 ) -> Result<(), VerificationError>
 where
@@ -146,7 +153,7 @@ where
 /// [`verify_slice_with_keccak`] under a public key given as `seed || root`.
 pub fn verify_slice_with_packed_key<P, K>(
     public_key: &PackedPublicKey,
-    message: &Message,
+    message: &P::Message,
     signature: &[u8],
 ) -> Result<(), VerificationError>
 where
