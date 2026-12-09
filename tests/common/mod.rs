@@ -24,31 +24,50 @@ fn decode_hex(text: &str) -> Vec<u8> {
 const LEAN_CRYPTO_ETHLIB: &str =
     "Soubhik-10/lean-crypto/crates/lean-sphincs/tests/vectors/ethlib.json";
 
+fn ethlib_fixture() -> serde_json::Value {
+    downloaded_fixture(LEAN_CRYPTO_ETHLIB)
+        .expect("fixtures are absent: run scripts/download_test_vectors.py")
+}
+
+fn ethlib_vector(case: &serde_json::Value) -> Vector {
+    let field = |name: &str| decode_hex(case[name].as_str().expect("hex string"));
+    Vector {
+        name: case["name"].as_str().expect("name").to_owned(),
+        public_key: field("public_key"),
+        message: field("message"),
+        signature: field("signature"),
+        expected: case["expected"].as_bool(),
+    }
+}
+
 pub fn ethlib_vectors() -> Vec<Vector> {
-    let cases = downloaded_fixture(LEAN_CRYPTO_ETHLIB)
-        .expect("fixtures are absent: run scripts/download_test_vectors.py");
-    cases
+    ethlib_fixture()
         .as_array()
         .expect("array of cases")
         .iter()
-        .map(|case| {
-            let field = |name: &str| decode_hex(case[name].as_str().expect("hex string"));
-            Vector {
-                name: case["name"].as_str().expect("name").to_owned(),
-                public_key: field("public_key"),
-                message: field("message"),
-                signature: field("signature"),
-                expected: case["expected"].as_bool(),
-            }
-        })
+        .map(ethlib_vector)
         .collect()
 }
 
 pub fn ethlib_known_answer() -> Vector {
-    ethlib_vectors()
-        .into_iter()
-        .find(|case| case.name == "verify_valid_known_answer")
+    ethlib_fixture()
+        .as_array()
+        .expect("array of cases")
+        .iter()
+        .find(|case| case["name"] == "verify_valid_known_answer")
+        .map(ethlib_vector)
         .expect("known answer")
+}
+
+pub const LEAN_SPEC: &str = "ethereum/lean-sphincs/formal/Tests/Spec.lean";
+
+/// The message of `formal/Tests/Spec.lean`: `a0 a1 … c3`.
+pub fn lean_message() -> [u8; 36] {
+    let mut message = [0u8; 36];
+    for (byte, value) in message.iter_mut().zip(0xa0u8..) {
+        *byte = value;
+    }
+    message
 }
 
 /// A verification case of a fixture fetched by `scripts/download_test_vectors.py`.

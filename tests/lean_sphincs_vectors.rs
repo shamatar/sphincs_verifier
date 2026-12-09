@@ -17,7 +17,7 @@ const NODE_BYTES: usize = 18;
 const MESSAGE_BYTES: usize = 36;
 
 const SOLIDITY: &str = "ethereum/lean-sphincs/evm/test/LeanSphincs.t.sol";
-const LEAN: &str = "ethereum/lean-sphincs/formal/Tests/Spec.lean";
+const LEAN: &str = common::LEAN_SPEC;
 
 type Key = PublicKey<<LeanSphincs as SphincsParameters>::Hash>;
 type Message = <LeanSphincs as SphincsParameters>::Message;
@@ -31,13 +31,8 @@ fn verify(public_key: &Key, message: &Message, signature: &[u8]) -> Result<(), V
     verify_slice_with_keccak::<LeanSphincs, Sha3Keccak>(public_key, message, signature)
 }
 
-/// The message of `formal/Tests/Spec.lean`: `a0 a1 … c3`.
 fn lean_message() -> Message {
-    let mut message = [0u8; MESSAGE_BYTES];
-    for (byte, value) in message.iter_mut().zip(0xa0u8..) {
-        *byte = value;
-    }
-    message
+    common::lean_message()
 }
 
 struct LeanVectors {

@@ -155,6 +155,16 @@ python3 scripts/download_test_vectors.py
 cargo test
 ```
 
+`tests/miri.rs` holds one accepted and one rejected signature per parameter set,
+few enough to run under [Miri](https://github.com/rust-lang/miri):
+
+```sh
+MIRIFLAGS=-Zmiri-disable-isolation RUSTFLAGS='--cfg keccak_backend="soft"' cargo +nightly miri test --test miri
+```
+
+Isolation is disabled for the vectors to be read from disk, and the portable Keccak
+backend is selected because Miri does not interpret the ARMv8 SHA-3 instructions.
+
 `tests/vectors/README.md` lists the sources, pinned commits and licenses.
 The vectors of `ethereum/lean-sphincs` are embedded in its Solidity and Lean test
 sources and are parsed from there. The fixtures of `nconsigny/SPHINCS-` follow an
