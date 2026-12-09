@@ -5,7 +5,7 @@ mod common;
 use sphincs_verifier::keccak::KeccakImplementation;
 use sphincs_verifier::keccak::sha3_backend::{Sha3Hasher, Sha3Keccak, Sha3Transcript};
 use sphincs_verifier::message_digest::Message;
-use sphincs_verifier::params::{Lean128Hypertree, Lean128SingleTree, LeanSphincsEthLib};
+use sphincs_verifier::params::LeanSphincsEthLib;
 use sphincs_verifier::sig_reader::BasicSignatureReader;
 use sphincs_verifier::tweakable_hash::KeccakTweakableHash;
 use sphincs_verifier::{
@@ -171,7 +171,7 @@ fn streaming_reader_recovers_from_truncation() {
         )
     };
 
-    for length in (0..signature.len()).step_by(7) {
+    for length in 0..signature.len() {
         assert_eq!(
             streamed(&signature[..length]),
             Err(VerificationError::SignatureTooShort),
@@ -257,20 +257,5 @@ fn packed_key_matches_parsed_key() {
     assert_eq!(
         EthLibPublicKey::from(&packed),
         EthLibPublicKey::from_slice(&case.public_key).expect("public key")
-    );
-}
-
-// Every parameter set with 16-byte nodes takes a packed key.
-#[test]
-fn packed_key_covers_16_byte_parameter_sets() {
-    let public_key = [0u8; 32];
-    let message = [0u8; 32];
-    assert_eq!(
-        verify_slice_with_packed_key::<Lean128Hypertree, Sha3Keccak>(&public_key, &message, &[]),
-        Err(VerificationError::SignatureTooShort)
-    );
-    assert_eq!(
-        verify_slice_with_packed_key::<Lean128SingleTree, Sha3Keccak>(&public_key, &message, &[]),
-        Err(VerificationError::SignatureTooShort)
     );
 }

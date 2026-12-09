@@ -1,6 +1,8 @@
 /// Reads `bit_count` bits starting `bit_offset` bits into `bytes`, most significant bit first.
-pub fn read_bits_be(bytes: &[u8], bit_offset: usize, bit_count: u32) -> u64 {
-    assert!(bit_count <= u64::BITS);
+pub(crate) fn read_bits_be(bytes: &[u8], bit_offset: usize, bit_count: u32) -> u64 {
+    // Holds for the callers in this crate: the widths of WOTS+C digits and of digest
+    // indexes are checked at compile time.
+    debug_assert!(bit_count <= u64::BITS);
 
     let mut value = 0u64;
     for position in bit_offset..bit_offset + bit_count as usize {

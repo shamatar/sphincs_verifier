@@ -2,12 +2,12 @@
 #![deny(unsafe_code)]
 
 pub mod address;
-pub mod bits;
+mod bits;
 pub mod error;
 pub mod fors;
 pub mod hypertree;
 pub mod keccak;
-pub mod merkle;
+mod merkle;
 pub mod message_digest;
 pub mod params;
 pub mod public_key;
@@ -15,6 +15,9 @@ pub mod sig_reader;
 pub mod tweakable_hash;
 pub mod verifier;
 pub mod wots;
+
+#[cfg(all(test, feature = "sha3"))]
+mod roundtrip_tests;
 
 pub use error::VerificationError;
 pub use public_key::{PackedPublicKey, PublicKey};

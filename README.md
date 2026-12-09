@@ -1,7 +1,9 @@
 # sphincs_verifier
 
 A `no_std` verifier for leanSPHINCS: SPHINCS+ style hash-based signatures over
-Keccak-256, as specified for Ethereum in [EthLib](https://github.com/ethereum/EthLib).
+Keccak-256, as specified for Ethereum in
+[ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs) and, earlier, in
+[EthLib](https://github.com/ethereum/EthLib).
 Verification only; there is no key generation and no signing.
 
 Crate uses somewhat misuse-defensive programming style, but standard technique of newtypes
@@ -11,10 +13,34 @@ not important for corrent implementation, it doesn't affect performance and adds
 Crate is friendly for external Keccak implementation override (zkVMs, hardware) via single
 trait implementation.
 
-> **Status: draft.** The code has not been audited. Only one parameter set is
-> checked against reference test vectors, see [Parameter sets](#parameter-sets).
+> **Status: draft.** The code has not been audited, and the upstream scheme is itself
+> under audit and may change. Only two parameter sets are checked against reference
+> test vectors, see [Parameter sets](#parameter-sets).
 
 ## Usage
+
+The current leanSPHINCS, with a 36-byte public key and a 36-byte message:
+
+```rust
+use sphincs_verifier::keccak::sha3_backend::Sha3Keccak;
+use sphincs_verifier::params::LeanSphincs;
+use sphincs_verifier::{
+    PublicKey, SphincsParameters, VerificationError, verify_slice_with_keccak,
+};
+
+type Key = PublicKey<<LeanSphincs as SphincsParameters>::Hash>;
+
+fn check(
+    public_key: &[u8; 36],
+    message: &[u8; 36],
+    signature: &[u8],
+) -> Result<(), VerificationError> {
+    let public_key = Key::from_slice(public_key).expect("seed || root");
+    verify_slice_with_keccak::<LeanSphincs, Sha3Keccak>(&public_key, message, signature)
+}
+```
+
+The earlier EthLib configuration, with a 32-byte public key and a 32-byte message:
 
 ```rust
 use sphincs_verifier::keccak::sha3_backend::Sha3Keccak;
@@ -30,7 +56,8 @@ fn check(
 }
 ```
 
-The message is always 32 bytes. The public key is `seed || root`.
+The message type belongs to the parameter set (`SphincsParameters::Message`):
+36 bytes for `LeanSphincs`, 32 bytes for `LeanSphincsEthLib`. The public key is `seed || root`.
 
 | Function | Public key | Signature | Keccak state |
 | --- | --- | --- | --- |
@@ -51,30 +78,32 @@ All sets live in `sphincs_verifier::params`.
 
 | Set | Node bytes | Layer heights, bottom first | FORS trees × height | WOTS+C chains / length / target sum | Signature bytes | Public key bytes |
 | --- | ---: | --- | --- | --- | ---: | ---: |
+| `LeanSphincs` | 18 | 5, 5, 18 | 16 × 10 | 36 / 16 / 340 | 5646 | 36 |
 | `LeanSphincsEthLib` | 16 | 8, 8, 10 | 24 × 10 | 64 / 4 / 128 | 7740 | 32 |
-| `Lean128Hypertree` | 16 | 6, 6, 22 | 16 × 9 | 32 / 16 / 300 | 4668 | 32 |
-| `Lean128SingleTree` | 16 | 27 | 18 × 11 | 43 / 8 / 180 | 4596 | 32 |
-| `Lean144Hypertree` | 18 | 6, 6, 22 | 18 × 9 | 36 / 16 / 340 | 5826 | 36 |
-| `Lean144SingleTree` | 18 | 27 | 18 × 11 | 48 / 8 / 205 | 5260 | 36 |
-| `Lean160Hypertree` | 20 | 6, 6, 22 | 18 × 9 | 40 / 16 / 376 | 6712 | 40 |
-| `Lean160SingleTree` | 20 | 27 | 17 × 11 | 54 / 8 / 232 | 5724 | 40 |
 
+- `LeanSphincs` follows `ethereum/lean-sphincs` at commit
+  `b57b139f5e52a7ee0cdefe1283176fd9b898ced9` and passes the signature vectors of its
+  EVM and Lean test suites.
 - `LeanSphincsEthLib` follows EthLib at commit
   `03547dd83f298a63e6dcceff0a0b75f6142490aa` and passes its verification vectors.
-- The six `Lean*` sets take their sizes from the designs compared at
-  [sphincs.art](https://sphincs.art/comparison-5b6d8dcabec9b700/). Their hash
-  conventions are **assumed** to equal the EthLib ones and are not checked against
-  any reference, so do not rely on them for interoperability yet.
+  EthLib has since removed leanSPHINCS.
 
-Further sets over the same hash conventions are declared with the
-`keccak_parameter_set!` macro, which checks the signature size at compile time.
+Further sets are declared with the `keccak_parameter_set!` macro (EthLib conventions)
+or the `keccak_parameter_set_with_context!` macro (`ethereum/lean-sphincs`
+conventions); both check the signature size at compile time.
 
 ## Construction
 
-- `Th(P, ADRS, M) = Keccak256(P || ADRS || M)` truncated to the node size, with a
-  32-byte address in the FIPS 205 layout.
-- `H_msg = Keccak256(R || PK.seed || PK.root || message || counter)`, one block per
-  big-endian 32-bit counter value.
+- `Th(P, ADRS, M) = Keccak256(P || ADRS || M)` truncated to the node size.
+- WOTS+C, FORS, the trees, the address fields and the signature layout are shared
+  by all sets. Two things differ:
+
+| | `LeanSphincs` | The other sets |
+| --- | --- | --- |
+| `ADRS` | 22 bytes, FIPS 205 compressed address | 32 bytes, FIPS 205 address |
+| `H_msg` | `Keccak256(R \|\| PK.seed \|\| PK.root \|\| 0x00 \|\| len(context) \|\| context \|\| message)`, one block | `Keccak256(R \|\| PK.seed \|\| PK.root \|\| message \|\| counter)`, one block per big-endian 32-bit counter value |
+
+- The context of `LeanSphincs` is `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`.
 - WOTS+C: no checksum chains; a 4-byte counter in the signature makes the digits of
   the codeword sum up to a fixed target.
 - Signature: `R || FORS (secret || path per tree) || per layer: counter || chain values || path`.
@@ -87,14 +116,22 @@ parts is a compile error:
 - `TweakableHash`: `Th`, split by the shape of the hashed message.
 - `Fors`, `WotsPlusC`, `Hypertree`: sizes and digit / position accessors.
 - `MessageDigest`: `H_msg` and the split of its output into FORS and tree indexes.
-- `SphincsParameters`: ties the above together.
+- `SphincsParameters`: ties the above together. The hash, the address layout, the
+  message type and the message digest are its associated types, and each of them
+  has to agree with the others for a set to compile.
 - `KeccakImplementation`, `KeccakReusableHasher`, `KeccakTranscript`: the hash
   backend. A hasher that absorbed input has a different type until it is finalized.
-- `Address<State>`: fields can only be set in order, and only a complete address
-  can be hashed.
+- `Address<State, Layout>`: fields can only be set in order, and only a complete
+  address can be hashed. The `AddressLayout` (`FullAddress` or `CompressedAddress`)
+  is an associated type of the parameter set and of its hash, so an address is
+  built directly in the bytes that get hashed. Addresses are built by the crate
+  only, and `AddressLayout` is sealed; a layout is checked at compile time to
+  hold every value put into it.
 - `SignatureReader`: the signature is consumed field by field.
 
-Parameter constraints are checked at compile time.
+Parameter constraints are checked at compile time. Conditions that follow from
+them are `debug_assert!`s; the only assertion kept in release builds is on a hash
+sequence that was left open.
 
 ## Features and `no_std`
 
@@ -119,8 +156,10 @@ cargo test
 ```
 
 `tests/vectors/README.md` lists the sources, pinned commits and licenses.
-The fixtures of `nconsigny/SPHINCS-` follow an earlier construction that this
-crate does not implement; their test is ignored by default.
+The vectors of `ethereum/lean-sphincs` are embedded in its Solidity and Lean test
+sources and are parsed from there. The fixtures of `nconsigny/SPHINCS-` follow an
+earlier construction that this crate does not implement; their test is ignored by
+default.
 
 ## License
 

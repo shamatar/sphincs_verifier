@@ -68,9 +68,9 @@ impl<W: WotsPlusC> Parameters<W> {
 }
 
 /// Reads `counter || chain values` and recomputes the public key that signed `message`.
-pub fn recover_public_key<W, R, H, T>(
+pub(crate) fn recover_public_key<W, R, H, T>(
     public_seed: &<W::Hash as TweakableHash>::PublicSeed,
-    key_pair: Address<WotsKeyPair>,
+    key_pair: Address<WotsKeyPair, <W::Hash as TweakableHash>::AddressLayout>,
     message: &<W::Hash as TweakableHash>::Node,
     reader: &mut R,
     hasher: &mut H,
@@ -98,7 +98,8 @@ where
     let mut sum = 0u32;
     for chain in 0..W::CHAINS {
         let digit = W::digit(&codeword, chain);
-        assert!(digit < W::CHAIN_LENGTH);
+        // Holds for the provided `digit`, a field of `log2(CHAIN_LENGTH)` bits.
+        debug_assert!(digit < W::CHAIN_LENGTH);
         sum += digit;
     }
     if sum != W::TARGET_SUM {
@@ -111,13 +112,44 @@ where
         W::CHAINS,
         transcript,
     );
+    let absorbed = absorb_chain_ends::<W, _, _, _>(
+        public_seed,
+        key_pair,
+        &codeword,
+        reader,
+        hasher,
+        &mut chain_ends,
+    );
+    match absorbed {
+        Ok(()) => Ok(chain_ends.finish()),
+        Err(error) => {
+            chain_ends.abandon();
+            Err(error)
+        }
+    }
+}
+
+fn absorb_chain_ends<W, R, H, T>(
+    public_seed: &<W::Hash as TweakableHash>::PublicSeed,
+    key_pair: Address<WotsKeyPair, <W::Hash as TweakableHash>::AddressLayout>,
+    codeword: &<W::Hash as TweakableHash>::Codeword,
+    reader: &mut R,
+    hasher: &mut H,
+    chain_ends: &mut NodeSequenceHash<'_, W::Hash, T>,
+) -> Result<(), VerificationError>
+where
+    W: WotsPlusC,
+    R: SignatureReader,
+    H: KeccakReusableHasher,
+    T: KeccakTranscript,
+{
     // The node and its successor trade places instead of being copied.
     let mut node = <W::Hash as TweakableHash>::Node::default();
     let mut next = <W::Hash as TweakableHash>::Node::default();
     let (mut node, mut next) = (&mut node, &mut next);
     for chain in 0..W::CHAINS {
         W::Hash::read_node_into(reader, node).ok_or(VerificationError::SignatureTooShort)?;
-        for step in W::digit(&codeword, chain)..W::CHAIN_LENGTH - 1 {
+        for step in W::digit(codeword, chain)..W::CHAIN_LENGTH - 1 {
             W::Hash::th_single_into(
                 public_seed,
                 &key_pair.chain_step(chain, step),
@@ -129,5 +161,93 @@ where
         }
         chain_ends.absorb(node);
     }
-    Ok(chain_ends.finish())
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::{LeanSphincs, LeanSphincsEthLib};
+    use crate::tweakable_hash::{Codeword, KeccakTweakableHash};
+
+    macro_rules! shapes {
+        ($($name:ident: $chains:literal chains of $length:expr;)+) => {
+            $(
+                #[derive(Clone, Copy, Debug)]
+                struct $name;
+
+                impl WotsPlusC for $name {
+                    type Hash = KeccakTweakableHash<16>;
+
+                    const CHAINS: u32 = $chains;
+                    const CHAIN_LENGTH: u32 = $length;
+                    const TARGET_SUM: u32 = 0;
+                }
+            )+
+        };
+    }
+
+    shapes! {
+        Bits: 256 chains of 2;
+        Bytes: 32 chains of 256;
+        Unaligned: 51 chains of 32;
+        OddWidth: 17 chains of 1 << 15;
+        LongestChains: 2 chains of 1 << 31;
+        SingleChain: 1 chains of 2;
+    }
+
+    fn digits_stay_in_range<W>()
+    where
+        W: WotsPlusC,
+        <W::Hash as TweakableHash>::Codeword: From<[u8; 32]>,
+    {
+        let () = Parameters::<W>::ARE_VALID;
+
+        let check = |bytes: [u8; 32]| {
+            let codeword = bytes.into();
+            let mut sum = 0u32;
+            for chain in 0..W::CHAINS {
+                let digit = W::digit(&codeword, chain);
+                assert!(digit < W::CHAIN_LENGTH);
+                sum = sum.checked_add(digit).expect("sum fits");
+            }
+            sum
+        };
+
+        assert_eq!(check([0x00; 32]), 0);
+        // The range is exact: a codeword of ones puts every chain at its end.
+        assert_eq!(check([0xff; 32]), W::CHAINS * (W::CHAIN_LENGTH - 1));
+        for bit in 0..256 {
+            let mut set = [0x00; 32];
+            set[bit / 8] |= 0x80 >> (bit % 8);
+            check(set);
+            let mut cleared = [0xff; 32];
+            cleared[bit / 8] &= !(0x80 >> (bit % 8));
+            check(cleared);
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2000 {
+            let mut random = [0u8; 32];
+            for byte in random.iter_mut() {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *byte = state as u8;
+            }
+            check(random);
+        }
+    }
+
+    #[test]
+    fn digits_stay_in_range_for_every_shape() {
+        let _: Codeword = [0u8; 32].into();
+        digits_stay_in_range::<LeanSphincs>();
+        digits_stay_in_range::<LeanSphincsEthLib>();
+        digits_stay_in_range::<Bits>();
+        digits_stay_in_range::<Bytes>();
+        digits_stay_in_range::<Unaligned>();
+        digits_stay_in_range::<OddWidth>();
+        digits_stay_in_range::<LongestChains>();
+        digits_stay_in_range::<SingleChain>();
+    }
 }

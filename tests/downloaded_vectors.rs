@@ -70,7 +70,7 @@ keccak_parameter_set! {
 /// `None` for malformed input lengths, otherwise whether the signature is accepted.
 fn verdict<const N: usize, P>(case: &DownloadedCase) -> Option<bool>
 where
-    P: SphincsParameters<Hash = KeccakTweakableHash<N>>,
+    P: SphincsParameters<Hash = KeccakTweakableHash<N>, Message = Message>,
 {
     let seed = <[u8; N]>::try_from(case.public_seed.as_slice()).ok()?;
     let root = <[u8; N]>::try_from(case.root.as_slice()).ok()?;
@@ -96,7 +96,7 @@ where
 /// Returns the cases whose verdict differs from the fixture.
 fn run<const N: usize, P>(path: &str, cases: Vec<DownloadedCase>) -> Vec<String>
 where
-    P: SphincsParameters<Hash = KeccakTweakableHash<N>>,
+    P: SphincsParameters<Hash = KeccakTweakableHash<N>, Message = Message>,
 {
     let total = cases.len();
     let mut disagreements = Vec::new();

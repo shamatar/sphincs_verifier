@@ -1,6 +1,9 @@
 use core::marker::PhantomData;
 
-use crate::address::{Address, NodePairTweak, NodeSequenceTweak, SingleNodeTweak, WotsEncoding};
+use crate::address::{
+    Address, AddressLayout, FullAddress, NodePairTweak, NodeSequenceTweak, SingleNodeTweak,
+    WotsEncoding,
+};
 use crate::keccak::{KeccakReusableHasher, KeccakReusableHasherDirtyState, KeccakTranscript};
 use crate::sig_reader::SignatureReader;
 use crate::wots::Counter;
@@ -10,6 +13,7 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     const NODE_BYTES: usize;
     const CODEWORD_BITS: usize;
 
+    type AddressLayout: AddressLayout;
     type PublicSeed: 'static + Send + Sync + Copy + core::fmt::Debug;
     type Node: 'static + Send + Sync + Copy + Eq + Default + core::fmt::Debug;
     type Codeword: AsRef<[u8]> + Default;
@@ -19,14 +23,14 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
 
     fn th_single_into<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
         destination: &mut Self::Node,
     );
     fn th_single<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
     ) -> Self::Node {
@@ -37,7 +41,7 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
 
     fn th_pair_into<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
@@ -45,7 +49,7 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     );
     fn th_pair<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
@@ -57,7 +61,7 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
 
     fn th_codeword_into<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding>,
+        address: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
@@ -65,7 +69,7 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     );
     fn th_codeword<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding>,
+        address: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
@@ -82,10 +86,10 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
         codeword
     }
 
-    /// Use through [`NodeSequenceHash`].
+    /// Starts a hash that ends in `th_sequence_finish_into`, nodes are absorbed in between.
     fn th_sequence_begin<A: NodeSequenceTweak, T: KeccakTranscript>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         transcript: &mut T,
     );
     fn th_sequence_absorb<T: KeccakTranscript>(node: &Self::Node, transcript: &mut T);
@@ -101,7 +105,10 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
 }
 
 /// `Th` over a sequence of nodes that are produced one at a time.
-pub struct NodeSequenceHash<'a, TH: TweakableHash, T: KeccakTranscript> {
+///
+/// Has to end in [`finish`](Self::finish), [`finish_into`](Self::finish_into) or
+/// [`abandon`](Self::abandon), dropping it earlier panics.
+pub(crate) struct NodeSequenceHash<'a, TH: TweakableHash, T: KeccakTranscript> {
     transcript: &'a mut T,
     remaining: u32,
     finished: bool,
@@ -109,9 +116,9 @@ pub struct NodeSequenceHash<'a, TH: TweakableHash, T: KeccakTranscript> {
 }
 
 impl<'a, TH: TweakableHash, T: KeccakTranscript> NodeSequenceHash<'a, TH, T> {
-    pub fn begin<A: NodeSequenceTweak>(
+    pub(crate) fn begin<A: NodeSequenceTweak>(
         public_seed: &TH::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, TH::AddressLayout>,
         length: u32,
         transcript: &'a mut T,
     ) -> Self {
@@ -124,39 +131,47 @@ impl<'a, TH: TweakableHash, T: KeccakTranscript> NodeSequenceHash<'a, TH, T> {
         }
     }
 
-    pub fn absorb(&mut self, node: &TH::Node) {
-        assert!(self.remaining > 0);
+    pub(crate) fn absorb(&mut self, node: &TH::Node) {
+        // Holds for the callers in this crate: FORS and WOTS+C absorb one node per tree
+        // or chain, the number the sequence was begun with.
+        debug_assert!(self.remaining > 0);
         self.remaining -= 1;
         TH::th_sequence_absorb(node, self.transcript);
     }
 
-    pub fn finish_into(mut self, destination: &mut TH::Node) {
-        assert!(self.remaining == 0);
+    pub(crate) fn finish_into(mut self, destination: &mut TH::Node) {
         self.finished = true;
+        // Holds for the callers in this crate, see `absorb`.
+        debug_assert!(self.remaining == 0);
         TH::th_sequence_finish_into(self.transcript, destination);
     }
 
-    pub fn finish(self) -> TH::Node {
+    pub(crate) fn finish(self) -> TH::Node {
         let mut output = TH::Node::default();
         self.finish_into(&mut output);
         output
+    }
+
+    /// Ends a sequence that can not be completed, the transcript is left clean.
+    pub(crate) fn abandon(mut self) {
+        self.finished = true;
+        let mut discarded = TH::Node::default();
+        TH::th_sequence_finish_into(self.transcript, &mut discarded);
     }
 }
 
 impl<TH: TweakableHash, T: KeccakTranscript> Drop for NodeSequenceHash<'_, TH, T> {
     fn drop(&mut self) {
-        // An abandoned sequence must not leak into the next use of the transcript.
-        if !self.finished {
-            let _ = TH::th_sequence_finish(self.transcript);
-        }
+        // An open sequence would leak into the next use of the transcript.
+        assert!(self.finished);
     }
 }
 
 const KECCAK256_BYTES: usize = 32;
 
-/// `Keccak256(P || ADRS || M)` truncated to `N` bytes.
+/// `Keccak256(P || ADRS || M)` truncated to `N` bytes, `ADRS` laid out by `L`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeccakTweakableHash<const N: usize>;
+pub struct KeccakTweakableHash<const N: usize, L = FullAddress>(PhantomData<L>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PublicSeed<const N: usize>([u8; N]);
@@ -166,6 +181,12 @@ pub struct Node<const N: usize>([u8; N]);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Codeword([u8; KECCAK256_BYTES]);
+
+impl From<[u8; KECCAK256_BYTES]> for Codeword {
+    fn from(bytes: [u8; KECCAK256_BYTES]) -> Self {
+        Self(bytes)
+    }
+}
 
 impl<const N: usize> From<[u8; N]> for PublicSeed<N> {
     fn from(bytes: [u8; N]) -> Self {
@@ -203,11 +224,13 @@ impl AsRef<[u8]> for Codeword {
     }
 }
 
-impl<const N: usize> KeccakTweakableHash<N> {
+impl<const N: usize, L> KeccakTweakableHash<N, L> {
     const NODE_BYTES_ARE_VALID: () = assert!(N > 0 && N <= KECCAK256_BYTES);
 }
 
-impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
+impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, L> {
+    type AddressLayout = L;
+
     const NODE_BYTES: usize = N;
     const CODEWORD_BITS: usize = 8 * KECCAK256_BYTES;
 
@@ -221,7 +244,7 @@ impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
 
     fn th_single_into<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
         destination: &mut Self::Node,
@@ -236,7 +259,7 @@ impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
 
     fn th_pair_into<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
@@ -253,7 +276,7 @@ impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
 
     fn th_codeword_into<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding>,
+        address: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
@@ -268,7 +291,7 @@ impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
 
     fn th_sequence_begin<A: NodeSequenceTweak, T: KeccakTranscript>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A>,
+        address: &Address<A, Self::AddressLayout>,
         transcript: &mut T,
     ) {
         transcript.absorb(&public_seed.0);
@@ -293,7 +316,7 @@ impl<const N: usize> TweakableHash for KeccakTweakableHash<N> {
 mod tests {
     use super::*;
     use crate::keccak::KeccakImplementation;
-    use crate::keccak::sha3_backend::Sha3Keccak;
+    use crate::keccak::sha3_backend::{Sha3Keccak, Sha3Transcript};
 
     type Hash = KeccakTweakableHash<18>;
 
@@ -356,5 +379,48 @@ mod tests {
         sequence.absorb(&right);
         assert_eq!(finished, sequence.finish());
         assert_ne!(finished, stale);
+    }
+
+    fn sequence_over(nodes: &[Node<18>], transcript: &mut Sha3Transcript) -> Node<18> {
+        let seed = PublicSeed::from([1u8; 18]);
+        let public_key = Address::new()
+            .layer(1)
+            .tree(2)
+            .wots_key_pair(3)
+            .public_key();
+        let mut sequence =
+            NodeSequenceHash::<Hash, _>::begin(&seed, &public_key, nodes.len() as u32, transcript);
+        for node in nodes {
+            sequence.absorb(node);
+        }
+        sequence.finish()
+    }
+
+    #[test]
+    fn abandoned_sequence_leaves_the_transcript_clean() {
+        let nodes = [Node::from([2u8; 18]), Node::from([3u8; 18])];
+        let expected = sequence_over(&nodes, &mut Sha3Keccak::new_transcript());
+
+        let mut transcript = Sha3Keccak::new_transcript();
+        let seed = PublicSeed::from([4u8; 18]);
+        let roots = Address::new().layer(0).tree(5).fors_key_pair(6).roots();
+        let mut sequence = NodeSequenceHash::<Hash, _>::begin(&seed, &roots, 3, &mut transcript);
+        sequence.absorb(&nodes[1]);
+        sequence.abandon();
+
+        assert_eq!(sequence_over(&nodes, &mut transcript), expected);
+    }
+
+    #[test]
+    #[should_panic]
+    fn dropping_an_open_sequence_panics() {
+        let mut transcript = Sha3Keccak::new_transcript();
+        let seed = PublicSeed::from([1u8; 18]);
+        let public_key = Address::new()
+            .layer(1)
+            .tree(2)
+            .wots_key_pair(3)
+            .public_key();
+        let _ = NodeSequenceHash::<Hash, _>::begin(&seed, &public_key, 0, &mut transcript);
     }
 }
