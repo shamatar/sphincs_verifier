@@ -63,9 +63,9 @@ where
     );
     match absorbed {
         Ok(()) => Ok(roots.finish()),
-        Err(error) => {
+        Err(cause) => {
             roots.abandon();
-            Err(error)
+            Err(cause)
         }
     }
 }

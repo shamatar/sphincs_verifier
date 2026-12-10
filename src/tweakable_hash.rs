@@ -8,14 +8,22 @@ use crate::keccak::{KeccakReusableHasher, KeccakReusableHasherDirtyState, Keccak
 use crate::sig_reader::SignatureReader;
 use crate::wots::Counter;
 
+/// A value copied between hash operations.
+pub trait HashValue: 'static + Send + Sync + Copy + core::fmt::Debug {}
+impl<T> HashValue for T where T: 'static + Send + Sync + Copy + core::fmt::Debug {}
+
+/// A tree node can also be compared with the public root and used as an output buffer.
+pub trait HashNode: HashValue + Eq + Default {}
+impl<T: HashValue + Eq + Default> HashNode for T {}
+
 /// `Th(P, ADRS, M)`, split by the shape of `M`.
 pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     const NODE_BYTES: usize;
     const CODEWORD_BITS: usize;
 
     type AddressLayout: AddressLayout;
-    type PublicSeed: 'static + Send + Sync + Copy + core::fmt::Debug;
-    type Node: 'static + Send + Sync + Copy + Eq + Default + core::fmt::Debug;
+    type PublicSeed: HashValue;
+    type Node: HashNode;
     type Codeword: AsRef<[u8]> + Default;
 
     /// On `None` the content of `node` is unspecified.
@@ -23,25 +31,25 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
 
     fn th_single_into<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
         destination: &mut Self::Node,
     );
     fn th_single<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
     ) -> Self::Node {
         let mut output = Self::Node::default();
-        Self::th_single_into(public_seed, address, node, hasher, &mut output);
+        Self::th_single_into(public_seed, tweak, node, hasher, &mut output);
         output
     }
 
     fn th_pair_into<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
@@ -49,19 +57,19 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     );
     fn th_pair<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
     ) -> Self::Node {
         let mut output = Self::Node::default();
-        Self::th_pair_into(public_seed, address, left, right, hasher, &mut output);
+        Self::th_pair_into(public_seed, tweak, left, right, hasher, &mut output);
         output
     }
 
     fn th_codeword_into<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding, Self::AddressLayout>,
+        tweak: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
@@ -69,27 +77,20 @@ pub trait TweakableHash: 'static + Send + Sync + Copy + core::fmt::Debug {
     );
     fn th_codeword<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding, Self::AddressLayout>,
+        tweak: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
     ) -> Self::Codeword {
         let mut codeword = Self::Codeword::default();
-        Self::th_codeword_into(
-            public_seed,
-            address,
-            message,
-            counter,
-            hasher,
-            &mut codeword,
-        );
+        Self::th_codeword_into(public_seed, tweak, message, counter, hasher, &mut codeword);
         codeword
     }
 
     /// Starts a hash that ends in `th_sequence_finish_into`, nodes are absorbed in between.
     fn th_sequence_begin<A: NodeSequenceTweak, T: KeccakTranscript>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         transcript: &mut T,
     );
     fn th_sequence_absorb<T: KeccakTranscript>(node: &Self::Node, transcript: &mut T);
@@ -118,11 +119,11 @@ pub(crate) struct NodeSequenceHash<'a, TH: TweakableHash, T: KeccakTranscript> {
 impl<'a, TH: TweakableHash, T: KeccakTranscript> NodeSequenceHash<'a, TH, T> {
     pub(crate) fn begin<A: NodeSequenceTweak>(
         public_seed: &TH::PublicSeed,
-        address: &Address<A, TH::AddressLayout>,
+        tweak: &Address<A, TH::AddressLayout>,
         length: u32,
         transcript: &'a mut T,
     ) -> Self {
-        TH::th_sequence_begin(public_seed, address, transcript);
+        TH::th_sequence_begin(public_seed, tweak, transcript);
         Self {
             transcript,
             remaining: length,
@@ -244,7 +245,7 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
 
     fn th_single_into<A: SingleNodeTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         node: &Self::Node,
         hasher: &mut H,
         destination: &mut Self::Node,
@@ -252,14 +253,14 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
         let () = Self::NODE_BYTES_ARE_VALID;
 
         let state = hasher.update(&public_seed.0);
-        state.update(address.as_bytes());
+        state.update(tweak.as_bytes());
         state.update(&node.0);
         state.finalize_reset_into(&mut destination.0);
     }
 
     fn th_pair_into<A: NodePairTweak, H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         left: &Self::Node,
         right: &Self::Node,
         hasher: &mut H,
@@ -268,7 +269,7 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
         let () = Self::NODE_BYTES_ARE_VALID;
 
         let state = hasher.update(&public_seed.0);
-        state.update(address.as_bytes());
+        state.update(tweak.as_bytes());
         state.update(&left.0);
         state.update(&right.0);
         state.finalize_reset_into(&mut destination.0);
@@ -276,14 +277,14 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
 
     fn th_codeword_into<H: KeccakReusableHasher>(
         public_seed: &Self::PublicSeed,
-        address: &Address<WotsEncoding, Self::AddressLayout>,
+        tweak: &Address<WotsEncoding, Self::AddressLayout>,
         message: &Self::Node,
         counter: &Counter,
         hasher: &mut H,
         destination: &mut Self::Codeword,
     ) {
         let state = hasher.update(&public_seed.0);
-        state.update(address.as_bytes());
+        state.update(tweak.as_bytes());
         state.update(&message.0);
         state.update(counter.as_bytes());
         state.finalize_reset_into(&mut destination.0);
@@ -291,11 +292,11 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
 
     fn th_sequence_begin<A: NodeSequenceTweak, T: KeccakTranscript>(
         public_seed: &Self::PublicSeed,
-        address: &Address<A, Self::AddressLayout>,
+        tweak: &Address<A, Self::AddressLayout>,
         transcript: &mut T,
     ) {
         transcript.absorb(&public_seed.0);
-        transcript.absorb(address.as_bytes());
+        transcript.absorb(tweak.as_bytes());
     }
 
     fn th_sequence_absorb<T: KeccakTranscript>(node: &Self::Node, transcript: &mut T) {

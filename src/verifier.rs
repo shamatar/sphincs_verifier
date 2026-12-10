@@ -95,6 +95,14 @@ where
     verify::<P, _, _, _>(public_key, message, signature, &mut hasher, &mut transcript)
 }
 
+fn check_signature_length(actual: usize, expected: usize) -> Result<(), VerificationError> {
+    match actual.cmp(&expected) {
+        core::cmp::Ordering::Less => Err(VerificationError::SignatureTooShort),
+        core::cmp::Ordering::Equal => Ok(()),
+        core::cmp::Ordering::Greater => Err(VerificationError::SignatureTooLong),
+    }
+}
+
 pub fn verify_slice<P, H, T>(
     public_key: &PublicKey<P::Hash>,
     message: &P::Message,
@@ -107,11 +115,7 @@ where
     H: KeccakReusableHasher,
     T: KeccakTranscript,
 {
-    match signature.len().cmp(&signature_bytes::<P>()) {
-        core::cmp::Ordering::Less => return Err(VerificationError::SignatureTooShort),
-        core::cmp::Ordering::Greater => return Err(VerificationError::SignatureTooLong),
-        core::cmp::Ordering::Equal => {}
-    }
+    check_signature_length(signature.len(), const { signature_bytes::<P>() })?;
     verify::<P, _, _, _>(
         public_key,
         message,
