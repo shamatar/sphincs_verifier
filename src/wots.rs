@@ -122,9 +122,9 @@ where
     );
     match absorbed {
         Ok(()) => Ok(chain_ends.finish()),
-        Err(error) => {
+        Err(cause) => {
             chain_ends.abandon();
-            Err(error)
+            Err(cause)
         }
     }
 }
@@ -157,7 +157,7 @@ where
                 hasher,
                 next,
             );
-            core::mem::swap(&mut node, &mut next);
+            (node, next) = (next, node);
         }
         chain_ends.absorb(node);
     }

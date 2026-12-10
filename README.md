@@ -143,6 +143,10 @@ Without it, implement `KeccakImplementation` for your own backend.
 
 Minimum supported Rust version: 1.88.
 
+## Formal verification
+
+Lean checks the Aeneas extraction of the Ethereum-profile slice verifier against Ethereum’s executable leanSPHINCS specification. The proof covers acceptance, rejection and termination under the streaming Keccak contract. Run `lake build` from `formal/proof`. [Equivalence theorem](formal/review/Equivalence.lean) · [Review scope](formal/review/README.md) · [Build and regeneration instructions](formal/proof/README.md)
+
 ## Testing
 
 Test vectors are not stored in the repository. Download them first:

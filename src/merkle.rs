@@ -43,7 +43,7 @@ where
             hasher,
             parent,
         );
-        core::mem::swap(&mut node, &mut parent);
+        (node, parent) = (parent, node);
     }
     Ok(*node)
 }

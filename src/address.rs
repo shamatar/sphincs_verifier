@@ -19,12 +19,23 @@ const TYPE_FORS_ROOTS: u32 = 4;
 const TYPE_WOTS_ENCODING: u32 = 7;
 const TYPE_MAX: u32 = TYPE_WOTS_ENCODING;
 
+/// Storage for the byte encoding of an address.
+pub trait AddressBytes:
+    'static + Send + Sync + Copy + Eq + core::fmt::Debug + AsRef<[u8]> + AsMut<[u8]>
+{
+}
+
+impl<T> AddressBytes for T where
+    T: 'static + Send + Sync + Copy + Eq + core::fmt::Debug + AsRef<[u8]> + AsMut<[u8]>
+{
+}
+
 /// Bytes of an address and the place of every field in them. Fields are big endian.
 /// Sealed: [`FullAddress`] and [`CompressedAddress`] are the only layouts.
 pub trait AddressLayout:
     sealed::Sealed + 'static + Send + Sync + Copy + Eq + core::fmt::Debug
 {
-    type Bytes: 'static + Send + Sync + Copy + Eq + core::fmt::Debug + AsRef<[u8]> + AsMut<[u8]>;
+    type Bytes: AddressBytes;
 
     const BLANK: Self::Bytes;
 
@@ -164,9 +175,17 @@ impl<L: AddressLayout> Layout<L> {
     };
 }
 
+// The sealed layouts are validated even when no address of that layout is constructed.
+const _: () = Layout::<FullAddress>::IS_VALID;
+const _: () = Layout::<CompressedAddress>::IS_VALID;
+
 const fn width(field: &Range<usize>) -> usize {
     assert!(field.start <= field.end);
     field.end - field.start
+}
+
+fn all_zero(bytes: &[u8]) -> bool {
+    bytes.iter().all(|byte| *byte == 0)
 }
 
 impl<State, L: AddressLayout> Address<State, L> {
@@ -181,7 +200,7 @@ impl<State, L: AddressLayout> Address<State, L> {
             let (high, low) = value.split_at(value.len() - field.len());
             // Holds for the callers in this crate: the layout is checked to hold every value
             // but the layer, and the hypertree checks its layers, both at compile time.
-            debug_assert!(high.iter().all(|byte| *byte == 0));
+            debug_assert!(all_zero(high));
             field.copy_from_slice(low);
         }
         self
@@ -197,7 +216,6 @@ impl<State, L: AddressLayout> Address<State, L> {
 
 impl<L: AddressLayout> Address<Blank, L> {
     pub(crate) const fn new() -> Self {
-        let () = Layout::<L>::IS_VALID;
         Self {
             bytes: L::BLANK,
             _state: PhantomData,

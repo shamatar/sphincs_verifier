@@ -63,9 +63,7 @@ impl KeccakReusableHasher for Sha3Hasher {
     }
 }
 
-impl KeccakReusableHasherDirtyState for Sha3HasherDirtyState {
-    type CleanState = Sha3Hasher;
-
+impl KeccakReusableHasherDirtyState<Sha3Hasher> for Sha3HasherDirtyState {
     fn update(&mut self, input: &[u8]) {
         self.0.update(input);
     }
@@ -73,7 +71,7 @@ impl KeccakReusableHasherDirtyState for Sha3HasherDirtyState {
     fn finalize_reset_into<const N: usize>(
         &mut self,
         destination: &mut [u8; N],
-    ) -> &mut Self::CleanState {
+    ) -> &mut Sha3Hasher {
         truncate_into(&mut self.0, destination);
         // SAFETY: both types are `repr(transparent)` over `Keccak256`.
         #[allow(unsafe_code)]

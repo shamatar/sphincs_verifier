@@ -24,14 +24,23 @@ pub trait Hypertree: 'static + Send + Sync + Copy + core::fmt::Debug {
 
     /// Position, within `layer`, on the path from the given bottom leaf to the root.
     fn position(leaf_index: u64, layer: usize) -> TreePosition {
-        let mut tree = leaf_index;
-        let mut leaf = 0;
-        for &height in &Self::LAYER_HEIGHTS[..=layer] {
-            leaf = (tree & ((1 << height) - 1)) as u32;
-            tree >>= height;
-        }
-        TreePosition { tree, leaf }
+        position_in_layers(Self::LAYER_HEIGHTS, leaf_index, layer)
     }
+}
+
+fn position_in_layers(heights: &[u32], leaf_index: u64, layer: usize) -> TreePosition {
+    let mut tree = leaf_index;
+    let mut leaf = 0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "keep checked indexing in the Aeneas model"
+    )]
+    for level in 0..=layer {
+        let height = heights[level];
+        leaf = (tree & ((1 << height) - 1)) as u32;
+        tree >>= height;
+    }
+    TreePosition { tree, leaf }
 }
 
 pub const fn total_height<T: Hypertree>() -> u32 {
@@ -90,12 +99,38 @@ where
     // as the hypertree is high.
     debug_assert!(leaf_index.checked_shr(total_height::<T>()).unwrap_or(0) == 0);
 
+    recover_layers::<T::Wots, _, _, _>(
+        public_seed,
+        message,
+        T::LAYER_HEIGHTS,
+        |layer| T::position(leaf_index, layer),
+        reader,
+        hasher,
+        transcript,
+    )
+}
+
+fn recover_layers<W, R, H, K>(
+    public_seed: &<W::Hash as TweakableHash>::PublicSeed,
+    message: <W::Hash as TweakableHash>::Node,
+    heights: &[u32],
+    position_at: impl Fn(usize) -> TreePosition,
+    reader: &mut R,
+    hasher: &mut H,
+    transcript: &mut K,
+) -> Result<<W::Hash as TweakableHash>::Node, VerificationError>
+where
+    W: WotsPlusC,
+    R: SignatureReader,
+    H: KeccakReusableHasher,
+    K: KeccakTranscript,
+{
     let mut node = message;
-    for (layer, &height) in T::LAYER_HEIGHTS.iter().enumerate() {
-        let position = T::position(leaf_index, layer);
+    for (layer, &height) in heights.iter().enumerate() {
+        let position = position_at(layer);
         let tree = Address::new().layer(layer as u32).tree(position.tree);
 
-        let leaf = wots::recover_public_key::<T::Wots, _, _, _>(
+        let leaf = wots::recover_public_key::<W, _, _, _>(
             public_seed,
             tree.wots_key_pair(position.leaf),
             &node,
@@ -103,7 +138,7 @@ where
             hasher,
             transcript,
         )?;
-        node = merkle::recover_root::<T::Hash, _, _, _>(
+        node = merkle::recover_root::<W::Hash, _, _, _>(
             public_seed,
             |height, index| tree.hypertree_node(height, index),
             height,

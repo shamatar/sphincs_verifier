@@ -1,0 +1,46 @@
+name = "sphincsVerification"
+defaultTargets = ["SphincsVerification", "Equivalence", "Axioms", "KnownAnswers"]
+
+[[require]]
+name = "aeneas"
+git = "https://github.com/AeneasVerif/aeneas.git"
+rev = "0a8562fa5bf989a4ecfd7d89af51f6b70509142b"
+subDir = "backends/lean"
+
+[[require]]
+name = "leansphincs"
+git = "https://github.com/ethereum/lean-sphincs.git"
+rev = "b57b139f5e52a7ee0cdefe1283176fd9b898ced9"
+subDir = "formal"
+
+[[lean_lib]]
+name = "SphincsVerification"
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "Generated"
+srcDir = "../model"
+
+[[lean_lib]]
+name = "Equivalence"
+srcDir = "../review"
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "Ethereum"
+srcDir = "../model"
+
+[[lean_lib]]
+name = "Axioms"
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "Verifier"
+srcDir = "../model"
+
+[[lean_lib]]
+name = "Library"
+srcDir = "../model"
+
+[[lean_lib]]
+name = "KnownAnswers"

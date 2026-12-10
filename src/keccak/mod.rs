@@ -31,7 +31,7 @@ pub trait KeccakTranscript: 'static + Sized + Send + Sync + core::fmt::Debug {
 
 /// Even though we do call it "stateless", we allow gradual updates
 pub trait KeccakReusableHasher: 'static + Sized + Send + Sync + core::fmt::Debug {
-    type KeccakReusableHasherDirtyState: KeccakReusableHasherDirtyState<CleanState = Self>;
+    type KeccakReusableHasherDirtyState: KeccakReusableHasherDirtyState<Self>;
 
     fn update(&mut self, input: &[u8]) -> &mut Self::KeccakReusableHasherDirtyState;
     fn digest<const N: usize>(&mut self, input: &[u8]) -> (&mut Self, [u8; N]) {
@@ -54,15 +54,13 @@ pub trait KeccakReusableHasher: 'static + Sized + Send + Sync + core::fmt::Debug
     }
 }
 
-pub trait KeccakReusableHasherDirtyState: 'static + Sized + Send + Sync + core::fmt::Debug {
-    type CleanState: KeccakReusableHasher;
+pub trait KeccakReusableHasherDirtyState<Clean>:
+    'static + Sized + Send + Sync + core::fmt::Debug
+{
     fn update(&mut self, input: &[u8]);
     // Potentially truncating finalization, implementations should use const assert on 0 < N <= 32
-    fn finalize_reset_into<const N: usize>(
-        &mut self,
-        destination: &mut [u8; N],
-    ) -> &mut Self::CleanState;
-    fn finalize_reset<const N: usize>(&mut self) -> (&mut Self::CleanState, [u8; N]) {
+    fn finalize_reset_into<const N: usize>(&mut self, destination: &mut [u8; N]) -> &mut Clean;
+    fn finalize_reset<const N: usize>(&mut self) -> (&mut Clean, [u8; N]) {
         const { assert!(N > 0) };
         const { assert!(N <= 32) };
 
