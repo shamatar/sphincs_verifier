@@ -99,11 +99,13 @@ mod tests {
 
         let (_, by_value) = hasher.digest::<20>(b"leanSPHINCS");
         let mut one_shot = [0u8; 20];
-        hasher.digest_into(b"leanSPHINCS", &mut one_shot);
+        hasher
+            .digest_into(b"leanSPHINCS", &mut one_shot)
+            .ensure_clean();
         let mut gradual = [0u8; 20];
         let state = hasher.update(b"lean");
         state.update(b"SPHINCS");
-        state.finalize_reset_into(&mut gradual);
+        state.finalize_reset_into(&mut gradual).ensure_clean();
         assert_eq!(one_shot, by_value);
         assert_eq!(gradual, by_value);
 

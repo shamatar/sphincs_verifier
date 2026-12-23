@@ -139,7 +139,7 @@ where
             state.update(public_key.root.as_bytes());
             state.update(message);
             state.update(&counter.to_be_bytes());
-            state.finalize_reset_into(block);
+            H::ensure_clean(state.finalize_reset_into(block));
         }
         Digest(digest)
     }
@@ -217,7 +217,7 @@ where
         state.update(&Self::FRAME);
         state.update(C::CONTEXT);
         state.update(message);
-        state.finalize_reset_into(&mut digest.0);
+        H::ensure_clean(state.finalize_reset_into(&mut digest.0));
         digest
     }
 

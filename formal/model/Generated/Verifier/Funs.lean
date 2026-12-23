@@ -2983,7 +2983,7 @@ def keccak.KeccakReusableHasher.digest.default
   ok ((t, a), back)
 
 /-- [sphincs_verifier::keccak::KeccakReusableHasher::digest_into]:
-    Source: 'src/keccak/mod.rs', lines 44:4-54:5
+    Source: 'src/keccak/mod.rs', lines 45:4-55:5
     Visibility: public -/
 @[trait_default]
 def keccak.KeccakReusableHasher.digest_into.default
@@ -3004,8 +3004,19 @@ def keccak.KeccakReusableHasher.digest_into.default
               update_back state1
   ok (t, back, destination1)
 
+/-- [sphincs_verifier::keccak::KeccakReusableHasher::ensure_clean]:
+    Source: 'src/keccak/mod.rs', lines 58:4-58:29
+    Visibility: public -/
+@[trait_default]
+def keccak.KeccakReusableHasher.ensure_clean.default
+  {Self : Type _} (Clause0_KeccakReusableHasherDirtyState : Type _)
+  (self : Self) :
+  Result Unit
+  := do
+  ok ()
+
 /-- [sphincs_verifier::keccak::KeccakReusableHasherDirtyState::finalize_reset]:
-    Source: 'src/keccak/mod.rs', lines 63:4-70:5
+    Source: 'src/keccak/mod.rs', lines 68:4-75:5
     Visibility: public -/
 @[trait_default]
 def keccak.KeccakReusableHasherDirtyState.finalize_reset.default
@@ -3868,6 +3879,7 @@ def
   let (t, finalize_reset_into_back, a1) ←
     keccakKeccakReusableHasherInst.KeccakReusableHasherDirtyStateInst.finalize_reset_into
       state3 destination
+  keccakKeccakReusableHasherInst.ensure_clean t
   let state4 := finalize_reset_into_back t
   let hasher1 := update_back state4
   ok (hasher1, a1)
@@ -3909,6 +3921,7 @@ def
   let (t, finalize_reset_into_back, a) ←
     keccakKeccakReusableHasherInst.KeccakReusableHasherDirtyStateInst.finalize_reset_into
       state3 destination
+  keccakKeccakReusableHasherInst.ensure_clean t
   let state4 := finalize_reset_into_back t
   let hasher1 := update_back state4
   ok (hasher1, a)
@@ -3945,6 +3958,7 @@ def
   let (t, finalize_reset_into_back, a) ←
     keccakKeccakReusableHasherInst.KeccakReusableHasherDirtyStateInst.finalize_reset_into
       state2 destination
+  keccakKeccakReusableHasherInst.ensure_clean t
   let state3 := finalize_reset_into_back t
   let hasher1 := update_back state3
   ok (hasher1, a)
@@ -5244,6 +5258,7 @@ def
   let (t, finalize_reset_into_back, a4) ←
     keccakKeccakReusableHasherInst.KeccakReusableHasherDirtyStateInst.finalize_reset_into
       state5 a
+  keccakKeccakReusableHasherInst.ensure_clean t
   let state6 := finalize_reset_into_back t
   let hasher1 := update_back state6
   ok (a4, hasher1)
