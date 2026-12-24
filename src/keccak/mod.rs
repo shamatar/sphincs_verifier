@@ -41,6 +41,7 @@ pub trait KeccakReusableHasher: 'static + Sized + Send + Sync + core::fmt::Debug
         let state = self.update(input);
         state.finalize_reset::<N>()
     }
+    #[must_use = "pass the hasher to `ensure_clean`"]
     fn digest_into<const N: usize>(
         &mut self,
         input: &[u8],
@@ -52,6 +53,9 @@ pub trait KeccakReusableHasher: 'static + Sized + Send + Sync + core::fmt::Debug
         let state = self.update(input);
         state.finalize_reset_into(destination)
     }
+    /// Does nothing. Called on the reference that a finalization returns, it makes the
+    /// compiler check that the hasher is back in its clean state.
+    fn ensure_clean(&self) {}
 }
 
 pub trait KeccakReusableHasherDirtyState<Clean>:
@@ -59,6 +63,7 @@ pub trait KeccakReusableHasherDirtyState<Clean>:
 {
     fn update(&mut self, input: &[u8]);
     // Potentially truncating finalization, implementations should use const assert on 0 < N <= 32
+    #[must_use = "pass the hasher to `ensure_clean`"]
     fn finalize_reset_into<const N: usize>(&mut self, destination: &mut [u8; N]) -> &mut Clean;
     fn finalize_reset<const N: usize>(&mut self) -> (&mut Clean, [u8; N]) {
         const { assert!(N > 0) };

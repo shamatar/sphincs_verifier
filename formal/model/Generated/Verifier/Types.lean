@@ -219,7 +219,7 @@ structure sig_reader.SignatureReader (Self : Type _) where
   is_empty : Self → Result Bool
 
 /-- Trait declaration: [sphincs_verifier::keccak::KeccakReusableHasherDirtyState]
-    Source: 'src/keccak/mod.rs', lines 57:0-71:1
+    Source: 'src/keccak/mod.rs', lines 61:0-76:1
     Visibility: public -/
 structure keccak.KeccakReusableHasherDirtyState (Self : Type _) (Clean :
   Type _) where
@@ -231,7 +231,7 @@ structure keccak.KeccakReusableHasherDirtyState (Self : Type _) (Clean :
     Std.U8 N)) × (Clean → Self))
 
 /-- Trait declaration: [sphincs_verifier::keccak::KeccakReusableHasher]
-    Source: 'src/keccak/mod.rs', lines 33:0-55:1
+    Source: 'src/keccak/mod.rs', lines 33:0-59:1
     Visibility: public -/
 structure keccak.KeccakReusableHasher (Self : Type _)
   (Self_KeccakReusableHasherDirtyState : Type _) where
@@ -245,6 +245,7 @@ structure keccak.KeccakReusableHasher (Self : Type _)
     (Array Std.U8 N)) × (Self → Self))
   digest_into : forall {N : Std.Usize}, Self → Slice Std.U8 → Array Std.U8
     N → Result (Self × (Self → Self) × (Array Std.U8 N))
+  ensure_clean : Self → Result Unit
 
 /-- Trait declaration: [sphincs_verifier::keccak::KeccakTranscript]
     Source: 'src/keccak/mod.rs', lines 18:0-30:1

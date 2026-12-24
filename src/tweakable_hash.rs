@@ -255,7 +255,7 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
         let state = hasher.update(&public_seed.0);
         state.update(tweak.as_bytes());
         state.update(&node.0);
-        state.finalize_reset_into(&mut destination.0);
+        H::ensure_clean(state.finalize_reset_into(&mut destination.0));
     }
 
     fn th_pair_into<A: NodePairTweak, H: KeccakReusableHasher>(
@@ -272,7 +272,7 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
         state.update(tweak.as_bytes());
         state.update(&left.0);
         state.update(&right.0);
-        state.finalize_reset_into(&mut destination.0);
+        H::ensure_clean(state.finalize_reset_into(&mut destination.0));
     }
 
     fn th_codeword_into<H: KeccakReusableHasher>(
@@ -287,7 +287,7 @@ impl<const N: usize, L: AddressLayout> TweakableHash for KeccakTweakableHash<N, 
         state.update(tweak.as_bytes());
         state.update(&message.0);
         state.update(counter.as_bytes());
-        state.finalize_reset_into(&mut destination.0);
+        H::ensure_clean(state.finalize_reset_into(&mut destination.0));
     }
 
     fn th_sequence_begin<A: NodeSequenceTweak, T: KeccakTranscript>(

@@ -48,6 +48,7 @@ def hasher : keccak.KeccakReusableHasher HashState HashState where
   digest_into := fun {n} s input _ => do
     let hash ← digest n (append s input)
     .ok ([], id, hash)
+  ensure_clean := fun _ => .ok ()
 
 def transcript : keccak.KeccakTranscript HashState where
   corefmtDebugInst := debug
